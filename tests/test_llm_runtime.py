@@ -139,6 +139,14 @@ class RuntimeTests(unittest.TestCase):
         bundle_file=self.path.parent/'rule-bundles'/(calls[0]['rule_bundle']['version']+'.json')
         self.assertEqual(json.loads(bundle_file.read_text())['system'],Handler.requests[0]['messages'][0]['content'])
 
+    def test_first_call_creates_ledger_and_response_directories(self):
+        path = Path(self.temp.name) / "new-profile" / "shot_workspace" / "calls.jsonl"
+        Handler.responses = [response('{"ok":true}')]
+        result = LLMClient(self.config, path).complete_json("previs", "JSON", {}, validate=lambda data: data)
+        self.assertEqual(result["value"], {"ok": True})
+        self.assertTrue(path.is_file())
+        self.assertEqual(len(list((path.parent / "responses").glob("*.json"))), 1)
+
     def test_connection_probes_both_text_and_image_without_a_workspace(self):
         Handler.responses = [response('{"ok":true}'), response('{"colour":"blue"}')]
         result = AuthoringService(self.client).test_connection('data:image/png;base64,AAAA')

@@ -60,6 +60,17 @@
 .sw-duration-help { margin: 0 0 16px !important; }
 .sw-numbers { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; }
 .sw-actions { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; margin: 8px 0 12px; }
+.sw-continuation, .sw-action-plan { margin-top: 22px; padding: 16px; border: 1px solid var(--sw-rule); background: var(--sw-surface); border-radius: 5px; }
+.sw-continuation h4, .sw-action-plan h3 { margin-bottom: 14px; }
+.sw-continuation select { margin-bottom: 12px; }
+.sw-beat { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 10px; align-items: center; }
+.sw-beat .sw-field { margin-bottom: 8px; }
+.sw-action-plan > button { margin-bottom: 14px; }
+.sw-plan-status { margin: 12px 0 !important; color: #d8c994; font-size: 12px; }
+.sw-plan-summary { margin: 0 0 12px !important; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sw-plan-row { display: grid; grid-template-columns: minmax(70px,140px) minmax(0,1fr); gap: 12px; padding: 3px 0; }
+.sw-plan-actor { color: #b2cfda; font-weight: 600; }
+.sw-plan-context { color: var(--sw-muted); font-size: 12px; margin: 6px 0 !important; }
 .sw-operation-time { display: inline-block; color: #b4c1ce; font-size: 12px; font-variant-numeric: tabular-nums; line-height: 1.5; }
 .sw-operation-time[data-state="running"] { color: #d8eaf2; }
 .sw-operation-time[data-state="failed"] { color: #f0b5a4; }

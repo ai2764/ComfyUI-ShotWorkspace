@@ -49,8 +49,12 @@ This installs the authoring node. Start an OpenAI-compatible model server separa
 
 1. Under **LLM connection**, enter an OpenAI-compatible URL and writing/vision model names. Start the model server separately, then click **Test connection** for real text and image requests.
 2. Upload separate character, prop and scene assets. **Analyse image** produces an editable description; **Use description** saves it.
-3. Select current-shot references in Picture order. Enter a description, refine it, then write and review the prompt. These three operations show separate elapsed times.
+3. Select references in Picture order, choose a **Description mode**, then use **Generate prompt**. Image analysis, refinement and prompt writing show their own elapsed times.
 4. Click **Workflow interface ↗** to locate or add **Workflow Interface**, then connect prompt and ordered images to the receiving workflow. Connect a sampler and video saver before **Generate this shot**.
+
+**Shot description** takes a shot description and offers optional **Refine**. **Action sequence** takes a rough idea. Click **Refine** to draft character-by-character beats, edit if needed, then **Confirm action sequence** before generating the prompt. Switching modes keeps both drafts and asks you to review a new prompt.
+
+For an H3 continuation, choose **Continue from workflow video**, select the connected video loader and describe its ending in **Starting state**. The LLM uses the starting-state text and saved image descriptions. The H3 graph uses the original pictures and handles video context.
 
 Examples include an authored prompt and neutral fixtures, so their generation path can be explored without first connecting an LLM. Changing shot/reference content makes a prompt stale; rewrite it or review and accept a current prompt.
 

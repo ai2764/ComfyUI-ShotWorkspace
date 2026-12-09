@@ -103,7 +103,7 @@ ComfyUI/
 1. 在素材库上传独立的人物、道具、场景图。
 2. 点 **Analyse image**，核对结果，再点 **Use description** 保存；也可以手动填写描述。
 3. 按 **Picture 1、Picture 2……** 的顺序选择当前镜头参考图，不需要手填参考图类型和 binding。
-4. 输入粗略镜头想法，点 **Refine description**，再 **Write prompt** 并检查结果。读图、描述优化、写提示词分别显示耗时。
+4. 常规镜头选 **Shot description**。需要按角色编排动作时选 **Action sequence**，点 **Refine** 并确认动作。再点 **Generate prompt** 检查提示词。读图、描述优化、写提示词分别显示耗时。
 5. 点 **Workflow interface ↗** 定位或添加接口节点，按[接线说明](WORKFLOW_INTERFACE.md)把 prompt 和有序图像接到原工作流。模型、采样器、解码器、视频保存继续由原工作流负责。
 6. 确认提示词已接受且对应当前输入，并有下游生成与保存分支，再点 **Generate this shot**。单独一个编辑器节点还不能生成视频。
 

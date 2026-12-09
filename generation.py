@@ -57,6 +57,38 @@ def select_generation_branch(prompt, node_id, output_types):
     return {key: copy.deepcopy(value) for key, value in prompt.items() if key in needed}, outputs
 
 
+def validate_context_source(prompt, continuity):
+    """A selected loader must really feed a context/guide in this submitted branch."""
+    source = str(continuity.get('source_node_id', ''))
+    if continuity.get('mode') != 'external_workflow':
+        return
+    # Legacy imported workspaces have no picker; their external graph remains authoritative.
+    if 'source_node_id' not in continuity:
+        return
+    if not source or not str(continuity.get('starting_state','')).strip():
+        raise ValueError('Select a connected video source and describe its starting state.')
+    if source not in prompt:
+        raise ValueError('Selected continuation video is not in the generation branch.')
+    def ancestors(node, seen=None):
+        seen = set() if seen is None else seen
+        if node in seen: return seen
+        seen.add(node)
+        def walk(v):
+            if isinstance(v,list):
+                if len(v)==2 and str(v[0]) in prompt and type(v[1]) is int:
+                    ancestors(str(v[0]),seen)
+                else:
+                    for x in v: walk(x)
+            elif isinstance(v,dict):
+                for x in v.values(): walk(x)
+        walk(prompt[node].get('inputs',{}))
+        return seen
+    contexts = [k for k,n in prompt.items() if n.get('class_type') in {
+        'MiniMaxH3AddGuide','MiniMaxH3MotionContext','MiniMaxH3StartMaskedContext','MiniMaxH3GeneratedAVMaskedContext'}]
+    if not any(source in ancestors(k) for k in contexts):
+        raise ValueError('Connect the selected video loader to the workflow Motion Context / AddGuide path first.')
+
+
 def continuation_status(prompt):
     def linked(value):
         return (isinstance(value, list) and len(value) == 2
@@ -86,4 +118,8 @@ def continuation_status(prompt):
         if any(linked(node.get('inputs', {}).get(key)) for key in keys):
             return ('External MultiRef context adapter is wired; the community workflow '
                     'selects the source and owns masks, timing and sampling.')
+    if any(n.get('class_type')=='MiniMaxH3AddGuide' and
+           any(linked(n.get('inputs',{}).get(k)) for k in ('image','audio'))
+           for n in prompt.values()):
+        return 'External H3 AddGuide input connected; downstream graph owns source selection and execution.'
     return 'Standalone: no active Motion Context source detected. Authored previous-shot text does not guarantee visual continuation.'

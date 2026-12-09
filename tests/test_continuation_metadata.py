@@ -4,6 +4,10 @@ from generation import continuation_status
 
 
 class ContinuationMetadataTests(unittest.TestCase):
+    def test_addguide_frames_are_not_reported_as_standalone(self):
+        graph={'frames':{'class_type':'GetVideoComponents'},'guide':{'class_type':'MiniMaxH3AddGuide','inputs':{'image':['frames',0]}}}
+        self.assertIn('AddGuide',continuation_status(graph))
+
     def test_multiref_existing_video_context(self):
         graph = {'source': {'class_type': 'MiniMaxH3CropTo32'}, 'mask': {
             'class_type': 'MiniMaxH3StartMaskedContext',
