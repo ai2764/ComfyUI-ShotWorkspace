@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | Working ComfyUI, Python 3.10+ | Loading the node and editor | Use your existing ComfyUI installation and its Python environment |
 | `aiohttp>=3.9`, `Pillow>=10` | This node's backend | Install this repository's `requirements.txt` as shown below |
-| OpenAI-compatible chat-completions service | Analyse image, Refine description, Write prompt | Start separately; image analysis needs a vision-capable model |
+| OpenAI-compatible chat-completions service | Analyse image, Refine, Generate prompt | Start separately; image analysis needs a vision-capable model |
 | H3-capable ComfyUI, compatible model weights and receiving workflow's nodes | Generating video | Follow the [example setup](../examples/README.md) and the relevant upstream model/node instructions |
 
 Installing this package does not download an LLM or H3 weights. You can open the editor without a model server. The bundled examples contain accepted prompts for inspecting/testing the video route without an LLM; editing those inputs makes the prompt stale.
@@ -103,7 +103,7 @@ The model server controls context capacity. **Unload LLM before generation** is 
 1. Upload separate character, prop and scene images into the asset library.
 2. Click **Analyse image**, review the proposed text, then **Use description** to save it. You can also write a description manually.
 3. Select the current shot's references in the intended **Picture 1, Picture 2, …** order. Reference type and binding notes are not required user inputs.
-4. Enter a rough shot idea, use **Refine description**, then **Write prompt** and review the result. Image analysis, refinement and prompt writing each show their own elapsed time.
+4. Choose **Shot description** for prose or **Action sequence** for editable, role-labelled beats. In Action sequence mode, click **Refine** and confirm the result. Click **Generate prompt** and review it. Image analysis, refinement and prompt writing each show their own elapsed time.
 5. Click **Workflow interface ↗** to locate or add the interface node. Follow the [connection guide](WORKFLOW_INTERFACE.md) to wire its prompt and ordered images into the receiving workflow. Models, sampler, decoder and video saver remain in that workflow.
 6. With a current accepted prompt and a connected output branch, click **Generate this shot**. A standalone editor cannot generate video until a receiving workflow is connected.
 

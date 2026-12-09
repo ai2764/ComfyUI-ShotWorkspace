@@ -47,8 +47,12 @@ python -m pip install -r custom_nodes/ComfyUI-ShotWorkspace/requirements.txt
 
 1. LLM connection 填 OpenAI-compatible URL、文本模型和视觉模型，单独启动模型服务后点 Test connection。
 2. 上传素材，Analyse image 读图，检查文字后 Use description 保存。
-3. 为当前镜头选择有序参考图，填写描述，Refine description，再 Write prompt 并检查。
+3. 为当前镜头按顺序选参考图，选择 **Description mode**，再点 **Generate prompt**。
 4. 点 **Workflow interface ↗** 定位或添加 Workflow Interface，将 prompt 和 image 输出接到下游入口，连接采样与保存后再 Generate this shot。
+
+**Shot description** 直接写镜头描述，可以用 **Refine** 润色。**Action sequence** 只需先写大概想法，点 **Refine** 生成按角色排列的动作，修改后点 **Confirm action sequence**，再生成提示词。切换模式会保留各自草稿，提示词需要重新确认。
+
+续拍 H3 时，选择 **Continue from workflow video**，选中已接线的视频加载节点，并在 **Starting state** 写明前一镜收尾的状态。LLM 使用起始状态和已保存的图片描述，实际图片和视频续接由 H3 工作流处理。
 
 读图、描述优化、提示词编写分别计时。参考图类型和 binding 不要求用户手填。默认不卸载 LLM；开启时要配置同源、供应商支持的卸载地址。
 

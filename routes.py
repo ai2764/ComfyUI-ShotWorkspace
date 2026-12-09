@@ -22,7 +22,7 @@ from .llm_runtime import LLMClient, AuthoringService
 from .planning import PlanningService
 from .storyboard import make_storyboard
 from .nodes import ShotWorkspace, image_path
-from .generation import select_generation_branch, release_model, continuation_status
+from .generation import select_generation_branch, release_model, continuation_status, validate_context_source
 
 _operation_lock = asyncio.Lock()
 
@@ -52,7 +52,9 @@ def local_api(path, body=None):
     except Exception as exc:
         if hasattr(exc, 'read'):
             detail = exc.read().decode(errors='replace')[:4000]
-            raise ValueError('ComfyUI rejected the graph: ' + detail) from exc
+            error=ValueError('ComfyUI rejected the graph: '+detail)
+            error.native_http_status=getattr(exc,'code',None)
+            raise error from exc
         raise
 
 
@@ -84,6 +86,8 @@ def author(body, operation):
         asset = body['asset']
         signature = hashlib.sha256(image_path(asset['image']).read_bytes()).hexdigest()
         return {**service.describe_asset(asset, describe_image(asset)), 'content_sha256': signature}
+    if operation == 'sequence':
+        return service.refine_action_sequence(body['workspace'], body.get('request', ''))
     if operation == 'refine':
         return service.refine_description(body['workspace'], body.get('request', ''))
     if operation == 'write':
@@ -144,6 +148,8 @@ def register_routes():
 
     @routes.post('/shot-workspace/jobs')
     async def generate(request):
+        submission_outcome='not_submitted'
+        queued=None
         try:
             body = await request.json()
             prompt = body['prompt']
@@ -163,6 +169,7 @@ def register_routes():
             snapshot = ShotWorkspace().capture(frozen, storyboard=storyboard)[0]
             if not snapshot['prompt_ready']:
                 raise ValueError('Write a current prompt before generating.')
+            validate_context_source(prompt, snapshot['continuity'])
             queued_workspace = json.loads(frozen)
             queued_workspace['_queued_media_hashes'] = {str(ref['picture_index']): ref['content_sha256'] for ref in snapshot['references']}
             prompt[node_id]['inputs']['workspace_json'] = json.dumps(queued_workspace, ensure_ascii=False)
@@ -172,15 +179,21 @@ def register_routes():
                 if queue.get('queue_running') or queue.get('queue_pending'):
                     raise ValueError('Finish the current video before queueing another shot from this workbench.')
                 await asyncio.to_thread(release_model, body['workspace'].get('llm_config', {}))
+                submission_outcome='unknown'
                 queued = await asyncio.to_thread(local_api, '/prompt', {'prompt': prompt,
                     'extra_data': {'shot_workspace': receipt_context}})
+                submission_outcome='queued'
             receipt = {**receipt_context, 'prompt_id': queued['prompt_id'], 'status': 'queued',
                        'queued_at': datetime.now(timezone.utc).isoformat(), 'snapshot': snapshot,
                        'continuation': continuation_status(prompt), 'output_node_ids': output_ids, 'outputs': []}
             write_receipt(receipt)
             return web.json_response(receipt)
         except Exception as exc:
-            return web.json_response({'error': str(exc)}, status=400)
+            http_status=getattr(exc,'native_http_status',None)
+            if submission_outcome=='unknown' and isinstance(http_status,int) and 400<=http_status<500:
+                submission_outcome='not_submitted'
+            return web.json_response({'error':str(exc),'submission_outcome':submission_outcome,
+                **({'prompt_id':queued['prompt_id']} if isinstance(queued,dict) and queued.get('prompt_id') else {})},status=400)
 
     @routes.get('/shot-workspace/jobs/{job_id}')
     async def job(request):

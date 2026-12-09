@@ -14,7 +14,9 @@ const uid = () => {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 };
 const clone = (v) => JSON.parse(JSON.stringify(v));
-const fresh = (n) => ({ id: uid(), title: `Shot ${n}`, brief: "", duration_s: 5, width: 704, height: 480, refs: [] });
+const fresh = (n) => ({ id: uid(), title: `Shot ${n}`, brief: "", authoring_mode: "shot_description", duration_s: 5, width: 704, height: 480, refs: [] });
+const authoringMode = shot => shot.authoring_mode!==undefined ? shot.authoring_mode : (shot.action_plan_required || shot.action_plan!=null ? 'action_sequence' : 'shot_description');
+const refinementStage = shot => authoringMode(shot)==='action_sequence'?'action_sequence':'description_refine';
 
 function basis(state, shot) {
   return { title: shot.title || "", brief: shot.brief || "", duration_s: Number(shot.duration_s), width: Number(shot.width), height: Number(shot.height),
@@ -22,7 +24,12 @@ function basis(state, shot) {
       const a = state.assets.find((a) => a.id === r.asset_id);
       if (!a) throw Error("A selected asset is missing.");
       return { picture_index: i + 1, asset_id: a.id, name: a.name || "", image: a.image || "", description: a.description || "", role: r.role || "reference", binding_notes: r.notes || "" };
-    }), continuity: shot.continuity || { mode: "off" }, ...(shot.dialogue?{dialogue:shot.dialogue}:{}) };
+    }), continuity: shot.continuity || { mode: "off" }, ...(shot.authoring_mode!==undefined?{authoring_mode:shot.authoring_mode}:{}), ...(shot.dialogue?{dialogue:shot.dialogue}:{}), ...(authoringMode(shot)==='action_sequence'&&shot.action_plan?{action_plan:{starting_state:shot.action_plan.starting_state,beats:shot.action_plan.beats,ending_state:shot.action_plan.ending_state}}:{}) };
+}
+function planConfirmed(state, shot) {
+  if(authoringMode(shot)==='shot_description')return true;
+  if(authoringMode(shot)!=='action_sequence'||!shot.action_plan)return false;
+  return JSON.stringify(shot.action_plan_basis) === JSON.stringify(basis(state, shot));
 }
 
 function element(tag, className, text) {
@@ -52,10 +59,12 @@ function imageUrl(name) {
   return api.apiURL(`/view?${new URLSearchParams({ filename: path.slice(i + 1), subfolder: path.slice(0, Math.max(0, i)), type: match?.[2] || "input" })}`);
 }
 
-const STAGES = { analyse: "image_analysis", refine: "description_refine", write: "prompt_write" };
+const STAGES = { analyse: "image_analysis", refine: "action_sequence", write: "prompt_write" };
 const STAGE_NAMES = { analyse: "Image analysis", refine: "Description refinement", write: "Prompt writing" };
 function latestTiming(current, operation) {
-  return current.last_attempts?.[operation] || current.timings?.findLast(t => t.stage === STAGES[operation]);
+  const stage=operation==='refine'?refinementStage(current):STAGES[operation];
+  const attempt=current.last_attempts?.[operation];
+  return attempt?.stage===stage?attempt:current.timings?.findLast(t=>t.stage===stage);
 }
 const timingText = timingSummary;
 
@@ -64,8 +73,9 @@ function mount(node, widget, storyboardMode=false) {
   let state, error = "", importing = false, busy = "", busyStarted = 0, timer = null, analysingAssetId = null;
   let busyOperation = null, busyShotId = null;
   let referenceFeedback = null, pendingReferenceFocus = null;
+  let planEdit = null;
   function operationError(parent, current, operation) {
-    const attempt = current.last_attempts?.[operation];
+    const attempt = latestTiming(current,operation);
     if (attempt?.status !== 'failed' || !attempt.message || (busyOperation === operation && busyShotId === current.id)) return;
     const message = element('p', 'sw-error sw-operation-error', attempt.message);
     message.setAttribute('role', 'alert');parent.append(message);
@@ -151,14 +161,16 @@ function mount(node, widget, storyboardMode=false) {
     if(busy) return;
     const captured=clone(state), id=shot().id;
     captured.director_skill=activeDirectorSkill(captured);
+    const actionMode=authoringMode(shot())==='action_sequence';
+    const stage=operation==='refine'?refinementStage(shot()):STAGES[operation];
     const original=asset?JSON.stringify([asset.name,asset.image,asset.description]):fingerprint(captured,id,operation);
-    busy=operation==="analyse"?"Reading image":operation==="refine"?"Refining description":"Writing H3 prompt";
+    busy=operation==="analyse"?"Reading image":operation==="refine"?(actionMode?"Planning action sequence":"Refining description"):"Writing H3 prompt";
     analysingAssetId=asset?.id || null;
     if(asset)delete asset.analysis_error;
     busyOperation=operation;busyShotId=id;busyStarted=performance.now();error="";render();
     timer=setInterval(updateProgress,200);
     try {
-      const result=await post(`/shot-workspace/llm/${operation}`,{workspace:captured,asset:asset?clone(asset):undefined,config:state.llm_config||defaultConfig,request:shot().refine_request||""});
+      const result=await post(`/shot-workspace/llm/${operation==='refine'?(actionMode?'sequence':'refine'):operation}`,{workspace:captured,asset:asset?clone(asset):undefined,config:state.llm_config||defaultConfig,request:shot().refine_request||""});
       if(!node.graph) return;
       if(asset){
         const current=state.assets.find(a=>a.id===asset.id);
@@ -175,8 +187,13 @@ function mount(node, widget, storyboardMode=false) {
         (current.last_attempts ||= {})[operation]={...result.timing,status:'completed'};
         if(fingerprint(state,id,operation)!==original)throw Error("Shot, director skill or reference context changed while writing. Previous draft/prompt was kept.");
         if(operation==="refine"){
-          updatePlanIntent(current,result);
-          current.before_description=current.brief;current.brief=result.description;
+          if(actionMode){
+            current.action_plan_required=true;current.action_plan=result.action_plan;planEdit=null;
+            delete current.action_plan_basis;
+          }else{
+            updatePlanIntent(current,result);
+            current.before_description=current.brief;current.brief=result.description;
+          }
           if(typeof result.dialogue==='string')current.dialogue=result.dialogue;
         }else{
           current.prompt_sections=result.prompt_sections;current.prompt_basis=result.prompt_basis;
@@ -187,7 +204,7 @@ function mount(node, widget, storyboardMode=false) {
       save();
     }catch(cause){
       error=cause.message;
-      const attempt={stage:STAGES[operation],total_ms:performance.now()-busyStarted,status:'failed',message:error};
+      const attempt={stage,total_ms:performance.now()-busyStarted,status:'failed',message:error};
       if(asset){const current=state.assets.find(a=>a.id===asset.id);if(current){current.analysis_error=error;current.analysis_attempt=attempt;error='';}}
       else {const current=state.shots.find(s=>s.id===id);if(current){(current.last_attempts ||= {})[operation]=attempt;error='';}}
       save();
@@ -487,8 +504,26 @@ function mount(node, widget, storyboardMode=false) {
     });
     const referenceWarning=element('p','sw-reference-warning');referenceWarning.hidden=true;references.append(referenceWarning);
     const shotPanel=element('section','sw-panel sw-shot-panel');
-    shotPanel.append(element('h3','sw-panel-title','Shot description'),element('p','sw-help','Describe the action and camera intent. Refine the idea before writing the prompt.'));
-    if(activeDirectorSkill(state))shotPanel.append(element('p','sw-help',`Director guidance: ${state.director_skill.profile?profileLabel(state.director_skill.profile):state.director_skill.name}.`));
+    const descriptionMode=authoringMode(current),actionMode=descriptionMode==='action_sequence';
+    shotPanel.append(element('h3','sw-panel-title',actionMode?'Action planning':'Shot description'));
+    const modeField=element('label','sw-field'),descriptionSelect=element('select');modeField.append(element('span','','Description mode'));
+    descriptionSelect.setAttribute('aria-label','Description mode');
+    for(const [value,label]of [['shot_description','Shot description'],['action_sequence','Action sequence']]){const opt=element('option','',label);opt.value=value;descriptionSelect.append(opt);}
+    descriptionSelect.value=descriptionMode;descriptionSelect.disabled=!!busy;
+    descriptionSelect.onchange=()=>mutate(()=>{
+      const drafts=current.description_drafts||={};
+      drafts[descriptionMode]={brief:current.brief,refine_request:current.refine_request||'',...(current.before_description!==undefined?{before_description:current.before_description}:{})};
+      const target=drafts[descriptionSelect.value]||{brief:current.brief,refine_request:''};
+      current.authoring_mode=descriptionSelect.value;current.action_plan_required=current.authoring_mode==='action_sequence';
+      current.brief=target.brief;current.refine_request=target.refine_request;
+      delete current.before_description;if(target.before_description!==undefined)current.before_description=target.before_description;
+      delete current.prompt_basis;delete current.action_plan_basis;
+      if(current.last_attempts)delete current.last_attempts.write;
+      planEdit=null;error='';
+    },true);
+    modeField.append(descriptionSelect);shotPanel.append(modeField);
+    if(actionMode)shotPanel.append(element('p','sw-help','Refine drafts an action sequence.'));
+    if(!actionMode&&activeDirectorSkill(state))shotPanel.append(element('p','sw-help',`Director guidance: ${state.director_skill.profile?profileLabel(state.director_skill.profile):state.director_skill.name}.`));
     if(busy)shotPanel.append(element('p','sw-busy',busy));
     editor.append(shotPanel);
     const summary = element("div", "sw-summary");
@@ -499,13 +534,60 @@ function mount(node, widget, storyboardMode=false) {
     field(numbers, "Height", current.height, (v) => mutate(() => current.height = v), { type: "number", min: 32, max: 16384, step: 32 });
     summary.append(numbers); shotPanel.append(summary);
     shotPanel.append(element('p','sw-help sw-duration-help','Model input before workflow trimming. Motion Context removes overlap; the delivered video’s measured duration appears with its result.'));
-    field(shotPanel, "Shot brief", current.brief, (v) => mutate(() => current.brief = v), { area: true, rows: 5, placeholder: "What happens in this shot? Describe the action and camera intent." });
+    field(shotPanel, actionMode?"Rough shot description":"Shot description", current.brief, (v) => mutate(() => current.brief = v), { area: true, rows: 5, placeholder: actionMode?"For example: two people get into a fight.":"Describe the scene, action and camera intent." });
     const assist=element('div','sw-actions');
-    assist.append(button('Refine description',()=>author('refine')),timingBadge('refine',latestTiming(current,'refine')));
-    if(current.before_description!==undefined)assist.append(button('Undo description',()=>mutate(()=>{[current.brief,current.before_description]=[current.before_description,current.brief];},true)));
+    const refine=button('Refine',()=>author('refine'));refine.disabled=!!busy||!['shot_description','action_sequence'].includes(descriptionMode);
+    assist.append(refine,timingBadge('refine',latestTiming(current,'refine')));
+    if(!actionMode&&current.before_description!==undefined)assist.append(button('Undo description',()=>mutate(()=>{[current.brief,current.before_description]=[current.before_description,current.brief];},true)));
     shotPanel.append(assist);
     operationError(shotPanel,current,'refine');
     field(shotPanel,'Refinement request (optional)',current.refine_request||'',v=>mutate(()=>current.refine_request=v),{placeholder:'For example: keep the camera locked and make the action slower.'});
+    const continuity=element('section','sw-continuation');
+    continuity.append(element('h4','','Video continuation · H3 only'));
+    const mode=element('select');mode.setAttribute('aria-label','Video continuation');
+    for(const [value,label] of [['off','New clip'],['external_workflow','Continue from workflow video']]){const opt=element('option','',label);opt.value=value;mode.append(opt);}
+    mode.value=current.continuity?.mode==='external_workflow'?'external_workflow':'off';mode.onchange=()=>mutate(()=>{current.continuity=mode.value==='external_workflow'?{mode:mode.value,source_node_id:'',starting_state:''}:{mode:'off'};},true);continuity.append(mode);
+    if(mode.value==='external_workflow'){
+      const loaders=(node.graph?._nodes||[]).filter(n=>/LoadVideo|VideoLoader/i.test(n.type||''));
+      const select=element('select');select.setAttribute('aria-label','Workflow video source');
+      const none=element('option','','Choose a connected video loader');none.value='';select.append(none);
+      for(const n of loaders){const file=n.widgets?.find(w=>['file','video','filename'].includes(w.name));const opt=element('option','',`${n.title||n.type} #${n.id}${file?.value?' · '+file.value:''}`);opt.value=String(n.id);select.append(opt);}
+      select.value=current.continuity?.source_node_id||'';
+      select.onchange=()=>mutate(()=>{current.continuity.source_node_id=select.value;},true);continuity.append(select);
+      field(continuity,'接续起点 / Starting state',current.continuity?.starting_state||'',v=>mutate(()=>current.continuity.starting_state=v),{area:true,rows:2,placeholder:'Blue on the left advances; red on the right receives. Verify against the actual ending.'});
+      continuity.append(element('p','sw-help','Pick the file in the connected video loader. The LLM uses only the Starting state text.'));
+    }
+    shotPanel.append(continuity);
+    if(actionMode&&current.action_plan){
+      const plan=element('section','sw-action-plan');plan.append(element('h3','','Action sequence'));
+      if(planEdit?.shotId===current.id){
+        field(plan,'Starting state',planEdit.starting_state,v=>planEdit.starting_state=v);
+        field(plan,'Action beats',planEdit.beats,v=>planEdit.beats=v,{area:true,rows:4,placeholder:'One action beat per line.'});
+        field(plan,'Ending state',planEdit.ending_state,v=>planEdit.ending_state=v);
+        const editActions=element('div','sw-actions');
+        editActions.append(button('Save action sequence',()=>{
+          const beats=planEdit.beats.split('\n').map(b=>b.trim()).filter(Boolean);
+          if(!planEdit.starting_state.trim()||!planEdit.ending_state.trim()||!beats.length||beats.length>12){error='Fill starting/ending state and 1–12 action beats.';render();return;}
+          if(beats.some(b=>!/^([^:：\n]{1,60})[:：]\s*\S/u.test(b))){error='Start each line with a character name: Character: action.';render();return;}
+          mutate(()=>{current.action_plan={starting_state:planEdit.starting_state.trim(),beats,ending_state:planEdit.ending_state.trim()};planEdit=null;error='';},true);
+        },'sw-primary'),button('Cancel edit',()=>{planEdit=null;error='';render();}));plan.append(editActions);
+      }else{
+        const summary=element('div','sw-plan-summary');
+        summary.append(element('p','sw-plan-context',`Start · ${current.action_plan.starting_state}`));
+        for(const beat of current.action_plan.beats){
+          const match=/^([^:：\n]{1,60})[:：]\s*([\s\S]+)$/u.exec(beat);
+          const row=element('div','sw-plan-row');
+          row.append(element('strong','sw-plan-actor',match?match[1].trim()+':':'Action:'),element('span','sw-plan-action',match?match[2]:beat));summary.append(row);
+        }
+        summary.append(element('p','sw-plan-context',`End · ${current.action_plan.ending_state}`));plan.append(summary);
+        plan.append(button('Edit action sequence',()=>{planEdit={shotId:current.id,starting_state:current.action_plan.starting_state,beats:current.action_plan.beats.join('\n'),ending_state:current.action_plan.ending_state};render();}));
+      }
+      plan.append(element('p','sw-plan-status',planConfirmed(state,current)?'Confirmed':'Needs confirmation'));
+      plan.append(button('Confirm action sequence',()=>{
+        if(!current.action_plan.starting_state.trim()||!current.action_plan.ending_state.trim()||!current.action_plan.beats.length||current.action_plan.beats.length>12||current.action_plan.beats.some(b=>!b.trim())){error='Fill starting/ending state and 1–12 action beats.';render();return;}
+        mutate(()=>{current.action_plan_basis=clone(basis(state,current));},true);
+      },'sw-confirm-plan sw-primary'));shotPanel.append(plan);
+    }
     const speech=element('details','sw-dialogue');speech.dataset.hasDialogue=String(!!current.dialogue);speech.open=speechExpanded??!!current.dialogue;speech.append(element('summary','','Dialogue (optional)'));
     field(speech,'Exact dialogue cues',current.dialogue||'',v=>mutate(()=>current.dialogue=v),{area:true,rows:2,placeholder:'Speaker [Language]: exact words'});shotPanel.append(speech);
     const libraryPanel=element('section','sw-panel sw-library-panel');scroll.append(libraryPanel);
@@ -526,7 +608,7 @@ function mount(node, widget, storyboardMode=false) {
       finally { importing = false; render(); }
     };
     assetsHeader.append(upload, picker); libraryPanel.append(assetsHeader);
-    libraryPanel.append(element("p", "sw-help", "Reusable images and descriptions. Add pictures to the current shot, then arrange their order in Shot references."));
+    libraryPanel.append(element("p", "sw-help", "The LLM reuses image descriptions. H3 uses the original images."));
     const library = element("div", "sw-library");
     if (!state.assets.length) library.append(element("p", "sw-empty", "Add images to start your reference library."));
     for (const asset of state.assets) {
@@ -549,7 +631,7 @@ function mount(node, widget, storyboardMode=false) {
       top.append(fields); card.append(top);
       const description = element("details", "sw-asset-description");
       description.open = expandedDescriptions.has(asset.id);
-      description.append(element("summary", "", "Saved description"));
+      description.append(element("summary", "", asset.description?.trim() ? "Saved description · ready" : "Saved description · required"));
       field(description, "Saved description", asset.description, (v) => mutate(() => asset.description = v), { area: true, rows: 4 });
       card.append(description);
       const analysis=element('div','sw-actions');analysis.append(button('Analyse image',()=>author('analyse',asset)),timingBadge('analyse',asset.analysis_attempt||asset.analysis_timing,asset.id));card.append(analysis);
@@ -569,8 +651,10 @@ function mount(node, widget, storyboardMode=false) {
     }
     libraryPanel.append(library);
     const promptPanel=element('section','sw-panel sw-prompt-panel');editor.append(promptPanel);
-    const promptHeader = element("div", "sw-section-header"); promptHeader.append(element("h3", "", "H3 prompt"), button('Write prompt',()=>author('write'),'sw-primary')); promptPanel.append(promptHeader);
-    promptPanel.append(element('p','sw-help','Write a structured prompt using this shot’s description and numbered pictures.'),timingBadge('write',latestTiming(current,'write')));
+    const promptHeader = element("div", "sw-section-header"); promptHeader.append(element("h3", "", "H3 prompt"), button('Generate prompt',()=>author('write'),'sw-write-prompt sw-primary')); promptPanel.append(promptHeader);
+    const promptHelp=actionMode?element('p','sw-help','Confirm the action sequence first.'):null;
+    if(promptHelp)promptPanel.append(promptHelp);
+    promptPanel.append(timingBadge('write',latestTiming(current,'write')));
     operationError(promptPanel,current,'write');
     const status = element("p", "sw-status"); promptPanel.append(status);
     node._swRefreshStatus = () => {
@@ -581,7 +665,13 @@ function mount(node, widget, storyboardMode=false) {
       status.textContent = `${current.refs.length} references · ${frames} H3 input frames at 24 fps (${(frames / 24).toFixed(2)}s${trimNote}) · ${!current.prompt_sections ? "No prompt accepted" : stale ? "Prompt out of date — rewrite before generating" : current.prompt_origin==='llm'?'LLM prompt saved':'Manual prompt accepted'}`;
       referenceWarning.hidden=!current.prompt_sections||!stale;
       referenceWarning.textContent='Prompt out of date. Check the Picture numbers and rewrite or review the prompt before generating.';
-      const run=root.querySelector('.sw-generate');if(run)run.disabled=!!busy||state.shots.some(s=>['queued','running'].includes(s.job?.status))||!current.prompt_sections||!!stale;
+      const editing=planEdit?.shotId===current.id;
+      const confirmed=planConfirmed(state,current)&&!editing;
+      if(promptHelp)promptHelp.hidden=confirmed;
+      const confirm=root.querySelector('.sw-confirm-plan');if(confirm)confirm.disabled=!!busy||editing;
+      const write=root.querySelector('.sw-write-prompt');if(write)write.disabled=!!busy||!confirmed;
+      const planStatus=root.querySelector('.sw-plan-status');if(planStatus)planStatus.textContent=confirmed?'Confirmed':editing?'Editing draft':'Needs confirmation';
+      const run=root.querySelector('.sw-generate');if(run)run.disabled=!!busy||state.shots.some(s=>['queued','running'].includes(s.job?.status))||!current.prompt_sections||!!stale||!confirmed;
       const preview=root.querySelector('.sw-prompt-preview');
       if(preview){preview.dataset.stale=String(!!stale);preview.querySelector('.sw-prompt-preview-label').textContent=stale?'Saved prompt · Needs review':'Saved prompt';}
     };

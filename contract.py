@@ -4,6 +4,10 @@ import hashlib
 import json
 import math
 import re
+try:
+    from .action_plan import validate_plan, plan_confirmed, authoring_mode
+except ImportError:
+    from action_plan import validate_plan, plan_confirmed, authoring_mode
 from urllib.parse import urlparse
 
 SECTION_KEYS = ("subject_definitions", "summary", "retention_analysis", "detailed_description",
@@ -54,8 +58,14 @@ def make_shot(workspace_json):
     inputs = {"title": str(source.get("title", "")), "brief": str(source.get("brief", "")),
               "duration_s": duration, "width": width, "height": height, "references": refs,
               "continuity": copy.deepcopy(source.get("continuity", {"mode": "off"}))}
+    mode = authoring_mode(source)
+    if 'authoring_mode' in source:
+        inputs['authoring_mode'] = mode
     if source.get("dialogue"):
         inputs['dialogue'] = source['dialogue']
+    if mode == 'action_sequence' and source.get('action_plan') is not None:
+        inputs['action_plan'] = validate_plan(source['action_plan'])
+    confirmed = plan_confirmed(source, inputs)
     sections = source.get("prompt_sections", {})
     if not isinstance(sections, dict):
         raise ValueError("prompt_sections must be an object.")
@@ -73,10 +83,11 @@ def make_shot(workspace_json):
             raise ValueError("Prompt must mention every selected <Picture N>.")
         if re.search(r"<(?:Audio|Video)\s+\d+>", text):
             raise ValueError("This prototype binds images only; Audio/Video tags need a dedicated adapter.")
-    return {"schema": SCHEMA, "shot_id": source["id"], "revision": digest(inputs), "inputs": inputs,
+    return {"schema": SCHEMA, "shot_id": source["id"], "revision": digest(inputs), "inputs": inputs, "authoring_mode": mode,
             **copy.deepcopy(inputs), "fps": 24, "length": length, "sampling_duration_s": length / 24,
             "duration_semantics": "sampling_input_before_workflow_trim", "actual_duration_s": None,
-            "prompt_sections": copy.deepcopy(sections), "prompt_ready": bool(sections) and not stale,
+            "action_plan_confirmed": confirmed,
+            "prompt_sections": copy.deepcopy(sections), "prompt_ready": bool(sections) and not stale and confirmed,
             "prompt_stale": stale, "prompt_origin": source.get('prompt_origin', 'manual') if sections else "none"}
 
 

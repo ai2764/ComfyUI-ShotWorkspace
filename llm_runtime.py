@@ -121,7 +121,7 @@ class LLMClient:
                     raise ValueError('Model response was truncated. No partial result was applied.')
                 candidate = choices[0].get('message', {}).get('content') or ''
                 responses = self.timing_path.parent / 'responses'
-                responses.mkdir(exist_ok=True)
+                responses.mkdir(parents=True, exist_ok=True)
                 (responses / f'{operation_id}-{attempt}.json').write_text(json.dumps({
                     'stage': stage, 'model': model, 'content': candidate, 'usage': response.get('usage', {}),
                     **({'rule_bundle':rule_manifest} if rule_manifest is not None else {})},
@@ -226,8 +226,36 @@ class AuthoringService:
                 'observer_visibility':'No unrequested observer hands; explicitly authored first-person hand actions may remain. Empty foreground, never over-the-shoulder.'}
         return shot, payload
 
+    def refine_action_sequence(self, workspace, amendment=''):
+        try:
+            from .action_plan import validate_plan
+        except ImportError:
+            from action_plan import validate_plan
+        shot, payload = self._context(workspace)
+        if shot['authoring_mode'] != 'action_sequence':
+            raise ValueError('Select Action sequence mode before refining an action plan.')
+        if not shot['brief'].strip():
+            raise ValueError('Enter a rough shot description first.')
+        payload['request'] = amendment
+        if shot['inputs'].get('action_plan'):
+            payload['current_action_plan'] = shot['inputs']['action_plan']
+        bundle = load_rule_bundle('action_sequence')
+        source = next(s for s in workspace['shots'] if s['id'] == shot['shot_id'])
+        dialogue = authored_dialogue(source, amendment)
+        payload['dialogue'] = dialogue
+        def validate(value):
+            plan = validate_plan(value, require_actors=True)
+            validate_refinement('\n'.join(plan['beats']), source, dialogue, amendment)
+            return plan
+        result = self.client.complete_json('action_sequence', bundle.text, payload,
+            validate=validate, shot_id=shot['shot_id'], rule_manifest=bundle.manifest())
+        return {'action_plan':result['value'], 'dialogue':dialogue,
+                'expected_revision':shot['revision'], 'timing':result['timing']}
+
     def refine_description(self, workspace, amendment=''):
         shot, payload = self._context(workspace)
+        if shot['authoring_mode'] != 'shot_description':
+            raise ValueError('Select Shot description mode before refining a description.')
         payload['request'] = amendment
         source=next(s for s in workspace['shots'] if s['id']==shot['shot_id'])
         dialogue=authored_dialogue(source,amendment)
@@ -253,11 +281,16 @@ class AuthoringService:
 
     def write_prompt(self, workspace):
         shot, payload = self._context(workspace)
+        if not shot['action_plan_confirmed']:
+            raise ValueError('Confirm the current action sequence before writing a prompt.')
+        is_action_sequence = shot['authoring_mode'] == 'action_sequence'
+        if is_action_sequence and shot['inputs'].get('action_plan'):
+            payload['approved_action_plan'] = shot['inputs']['action_plan']
         if not shot['brief'].strip() or not shot['references']:
             raise ValueError('Enter a shot brief and select references first.')
         payload['required_picture_tags'] = [f'<Picture {ref["picture_index"]}>' for ref in shot['references']]
         payload['response_rules'] = 'Use every required_picture_tag literally inside subject_definitions or retention_analysis beside its matching asset. Asset names alone do not bind images.'
-        bundle=load_rule_bundle('prompt_write')
+        bundle=load_rule_bundle('action_prompt_write' if is_action_sequence else 'prompt_write')
         instructions=bundle.text
         original = copy.deepcopy(workspace)
         def validate(value):
